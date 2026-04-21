@@ -144,10 +144,11 @@ def run_pipeline(
 
         # Step 3: Also run GrabCut with rectangle for comparison/combination
         progress_text.text("Step 3/6: GrabCut with auto-rectangle...")
-        smart_rect = estimate_rect_from_mask(saliency_mask, padding=20)
+        smart_rect = estimate_rect_from_mask(
+            saliency_mask, padding=20, margin_ratio=grabcut_margin,
+        )
         gc_mask_from_rect = grabcut_with_rect(
             bilateral, rect=smart_rect, iterations=grabcut_iters,
-            margin_ratio=grabcut_margin,
         )
 
         if show_intermediates:

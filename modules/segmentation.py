@@ -158,10 +158,20 @@ def estimate_foreground_rect(image: np.ndarray, margin_ratio: float = 0.05) -> t
     return (margin_x, margin_y, w - 2 * margin_x, h - 2 * margin_y)
 
 
-def estimate_rect_from_mask(mask: np.ndarray, padding: int = 10) -> tuple:
+def estimate_rect_from_mask(
+    mask: np.ndarray,
+    padding: int = 10,
+    margin_ratio: float = 0.0,
+) -> tuple:
     """
     Estimate a tight bounding rectangle from a binary mask.
     Used to create a better GrabCut init rect from saliency results.
+
+    Args:
+        mask: Binary mask where 255 = foreground.
+        padding: Fixed pixel padding around the bounding box.
+        margin_ratio: Additional padding as a fraction of image dimensions.
+            Ensures the rect is at least margin_ratio away from all edges.
     """
     h, w = mask.shape[:2]
     coords = cv2.findNonZero(mask)
@@ -169,11 +179,15 @@ def estimate_rect_from_mask(mask: np.ndarray, padding: int = 10) -> tuple:
         return (1, 1, w - 2, h - 2)
 
     x, y, bw, bh = cv2.boundingRect(coords)
-    # Add padding
-    x = max(x - padding, 1)
-    y = max(y - padding, 1)
-    bw = min(bw + 2 * padding, w - x - 1)
-    bh = min(bh + 2 * padding, h - y - 1)
+
+    # Combine fixed padding with ratio-based margin
+    pad_x = max(padding, int(w * margin_ratio))
+    pad_y = max(padding, int(h * margin_ratio))
+
+    x = max(x - pad_x, 1)
+    y = max(y - pad_y, 1)
+    bw = min(bw + 2 * pad_x, w - x - 1)
+    bh = min(bh + 2 * pad_y, h - y - 1)
     return (x, y, bw, bh)
 
 

@@ -105,14 +105,28 @@ def keep_largest_contour(mask: np.ndarray, top_n: int = 1) -> np.ndarray:
 def fill_holes(mask: np.ndarray) -> np.ndarray:
     """
     Fill interior holes in the foreground mask using flood fill.
-    After GrabCut, there may be small holes inside the subject
-    that should be filled.
+    Finds a background seed point on the border, flood-fills the
+    background, then inverts to detect interior holes.
     """
-    # Flood fill from the border to find the background
     h, w = mask.shape[:2]
     flood = mask.copy()
+
+    # Find a background (0) seed point along the image border
+    seed = None
+    for py in range(h):
+        for px in range(w):
+            if (py == 0 or py == h - 1 or px == 0 or px == w - 1) and mask[py, px] == 0:
+                seed = (px, py)
+                break
+        if seed is not None:
+            break
+
+    if seed is None:
+        # All border pixels are foreground — no background to flood from
+        return mask
+
     fill_mask = np.zeros((h + 2, w + 2), np.uint8)
-    cv2.floodFill(flood, fill_mask, (0, 0), 255)
+    cv2.floodFill(flood, fill_mask, seed, 255)
     # Invert: holes inside the original mask are now white
     flood_inv = cv2.bitwise_not(flood)
     # Combine original mask with filled holes
@@ -183,9 +197,8 @@ def professional_refine(
     refined = cv2.morphologyEx(refined, cv2.MORPH_CLOSE, smooth_kernel, iterations=1)
 
     # Step 5: Feather edges for soft transitions
+    # Preserve soft alpha values so downstream blending produces smooth edges
     if feather > 0:
         refined = feather_edges(refined, feather)
-        # Re-threshold after feathering to keep it binary-ish but soft
-        _, refined = cv2.threshold(refined, 127, 255, cv2.THRESH_BINARY)
 
     return refined

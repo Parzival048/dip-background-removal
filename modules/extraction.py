@@ -69,9 +69,14 @@ def create_mask_overlay(
     Useful for debugging and understanding segmentation quality.
     """
     overlay = image.copy()
-    overlay[mask == 255] = (
-        np.array(color) * alpha + overlay[mask == 255] * (1 - alpha)
-    ).astype(np.uint8)
+    # Support feathered (non-binary) masks: blend proportionally to mask intensity
+    fg = mask > 0
+    if fg.any():
+        mask_weight = mask[fg].astype(np.float32) / 255.0
+        blend = alpha * mask_weight[:, np.newaxis]
+        overlay[fg] = (
+            np.array(color) * blend + overlay[fg] * (1 - blend)
+        ).astype(np.uint8)
     return overlay
 
 

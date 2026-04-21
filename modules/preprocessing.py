@@ -7,6 +7,8 @@ Implements classical Digital Image Processing preprocessing steps:
 - HSV color space conversion
 - CLAHE (Contrast Limited Adaptive Histogram Equalization)
 - Gaussian blur for noise reduction
+- Bilateral filtering for edge-preserving smoothing
+- Canny edge detection for boundary awareness
 """
 
 import cv2
@@ -20,13 +22,6 @@ def resize_image(image: np.ndarray, max_dim: int = MAX_DIMENSION) -> np.ndarray:
     """
     Resize image while preserving aspect ratio.
     Only downscales if the image exceeds max_dim on either axis.
-
-    Args:
-        image: Input BGR image.
-        max_dim: Maximum allowed dimension (width or height).
-
-    Returns:
-        Resized BGR image.
     """
     h, w = image.shape[:2]
     if max(h, w) <= max_dim:
@@ -39,15 +34,7 @@ def resize_image(image: np.ndarray, max_dim: int = MAX_DIMENSION) -> np.ndarray:
 
 
 def to_grayscale(image: np.ndarray) -> np.ndarray:
-    """
-    Convert BGR image to grayscale.
-
-    Args:
-        image: Input BGR image.
-
-    Returns:
-        Single-channel grayscale image.
-    """
+    """Convert BGR image to grayscale."""
     return cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
 
 
@@ -56,12 +43,6 @@ def to_hsv(image: np.ndarray) -> np.ndarray:
     Convert BGR image to HSV color space.
     HSV separates color information (hue, saturation) from intensity (value),
     making it useful for color-based segmentation.
-
-    Args:
-        image: Input BGR image.
-
-    Returns:
-        HSV image.
     """
     return cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
 
@@ -75,14 +56,6 @@ def apply_clahe(
     Apply Contrast Limited Adaptive Histogram Equalization (CLAHE).
     Enhances local contrast while limiting noise amplification,
     improving segmentation in unevenly lit images.
-
-    Args:
-        grayscale: Single-channel grayscale image.
-        clip_limit: Threshold for contrast limiting.
-        tile_grid_size: Size of the grid for histogram equalization.
-
-    Returns:
-        Contrast-enhanced grayscale image.
     """
     clahe = cv2.createCLAHE(clipLimit=clip_limit, tileGridSize=tile_grid_size)
     return clahe.apply(grayscale)
@@ -95,18 +68,36 @@ def apply_gaussian_blur(
     """
     Apply Gaussian blur for noise reduction.
     Smooths the image to reduce high-frequency noise before thresholding.
-
-    Args:
-        image: Input image (grayscale or color).
-        kernel_size: Size of the Gaussian kernel (must be odd).
-
-    Returns:
-        Blurred image.
     """
-    # Ensure kernel size is odd
     if kernel_size % 2 == 0:
         kernel_size += 1
     return cv2.GaussianBlur(image, (kernel_size, kernel_size), 0)
+
+
+def apply_bilateral_filter(
+    image: np.ndarray,
+    d: int = 9,
+    sigma_color: float = 75,
+    sigma_space: float = 75,
+) -> np.ndarray:
+    """
+    Apply bilateral filter for edge-preserving smoothing.
+    Reduces noise while keeping edges sharp — critical for clean segmentation
+    boundaries on real-world photos.
+    """
+    return cv2.bilateralFilter(image, d, sigma_color, sigma_space)
+
+
+def detect_edges(
+    grayscale: np.ndarray,
+    low_threshold: int = 50,
+    high_threshold: int = 150,
+) -> np.ndarray:
+    """
+    Detect edges using Canny edge detector.
+    Provides boundary information that guides segmentation refinement.
+    """
+    return cv2.Canny(grayscale, low_threshold, high_threshold)
 
 
 def preprocess(
@@ -117,22 +108,11 @@ def preprocess(
     gaussian_kernel: int = 5,
 ) -> dict:
     """
-    Full preprocessing pipeline.
+    Full preprocessing pipeline. Produces multiple image representations
+    for use by downstream segmentation stages.
 
-    Args:
-        image: Input BGR image.
-        max_dim: Maximum dimension for resizing.
-        enable_clahe: Whether to apply CLAHE enhancement.
-        clahe_clip_limit: CLAHE clip limit parameter.
-        gaussian_kernel: Gaussian blur kernel size.
-
-    Returns:
-        Dictionary containing all preprocessed representations:
-        - 'resized': Resized BGR image
-        - 'grayscale': Grayscale image
-        - 'hsv': HSV color space image
-        - 'enhanced': CLAHE-enhanced grayscale (or plain grayscale if CLAHE disabled)
-        - 'blurred': Gaussian-blurred enhanced image
+    Returns dict with keys:
+        resized, grayscale, hsv, enhanced, blurred, bilateral, edges
     """
     resized = resize_image(image, max_dim)
     grayscale = to_grayscale(resized)
@@ -145,10 +125,18 @@ def preprocess(
 
     blurred = apply_gaussian_blur(enhanced, kernel_size=gaussian_kernel)
 
+    # Edge-preserving smoothing for better GrabCut input
+    bilateral = apply_bilateral_filter(resized)
+
+    # Edge map for boundary-aware refinement
+    edges = detect_edges(blurred)
+
     return {
         "resized": resized,
         "grayscale": grayscale,
         "hsv": hsv,
         "enhanced": enhanced,
         "blurred": blurred,
+        "bilateral": bilateral,
+        "edges": edges,
     }

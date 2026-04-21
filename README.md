@@ -7,6 +7,8 @@ A **Digital Image Processing** mini-project that implements classical DIP techni
 - **Upload** any image (PNG, JPG, BMP, TIFF, WebP)
 - **Remove background** to transparent PNG
 - **Replace background** with solid color or custom image
+- **Two pipeline modes**: GrabCut-First (recommended) and Hybrid (threshold + watershed)
+- **Multi-pass GrabCut** with saliency-guided initialization for professional results
 - **Tune parameters** via interactive sidebar controls
 - **Debug mode** to visualize every intermediate processing step
 - **Compare** Otsu vs Adaptive vs HSV segmentation methods side-by-side
@@ -47,9 +49,9 @@ dip-background-removal/
 ├── README.md               # This file
 ├── modules/
 │   ├── __init__.py
-│   ├── preprocessing.py    # Image loading, resizing, CLAHE, Gaussian blur, HSV conversion
-│   ├── segmentation.py     # Otsu, adaptive, HSV thresholding, mask combination, watershed, GrabCut
-│   ├── morphology.py       # Opening, closing, dilation, erosion operations
+│   ├── preprocessing.py    # Resize, CLAHE, Gaussian blur, bilateral filter, Canny edges, HSV
+│   ├── segmentation.py     # Saliency, GrabCut (rect + mask), Otsu, adaptive, HSV, watershed
+│   ├── morphology.py       # Opening, closing, dilation, erosion, largest contour, hole fill, feathering
 │   └── extraction.py       # Background removal/replacement, mask overlay visualization
 ├── assets/                 # Sample/test images (optional)
 ├── uploads/                # Uploaded images (auto-created, gitignored)
@@ -60,14 +62,16 @@ dip-background-removal/
 
 | Module | Purpose |
 |--------|---------|
-| `preprocessing.py` | Prepares raw images: resize, grayscale, HSV conversion, CLAHE enhancement, Gaussian blur |
-| `segmentation.py` | Core segmentation: Otsu thresholding, adaptive thresholding, HSV color segmentation, mask combination, watershed, GrabCut |
-| `morphology.py` | Mask cleanup: morphological opening (noise removal), closing (hole filling), dilation, erosion |
+| `preprocessing.py` | Prepares raw images: resize, grayscale, HSV, CLAHE, Gaussian blur, bilateral filter, Canny edge detection |
+| `segmentation.py` | Core segmentation: saliency map (border-prior), GrabCut (rect + mask modes), Otsu, adaptive, HSV, watershed |
+| `morphology.py` | Mask cleanup: opening, closing, dilation, erosion, largest-contour selection, hole filling, edge feathering |
 | `extraction.py` | Output generation: transparent PNG, solid color replacement, custom background, overlay visualization |
 
 ---
 
 ## Processing Pipeline — Flow Diagram
+
+### GrabCut-First Mode (Recommended)
 
 ```
 ┌─────────────────────┐
@@ -77,62 +81,67 @@ dip-background-removal/
           ▼
 ┌─────────────────────┐
 │   PREPROCESSING      │
-│  ┌───────────────┐   │
-│  │ Resize        │   │
-│  │ → Grayscale   │   │
-│  │ → HSV Convert │   │
-│  │ → CLAHE       │   │
-│  │ → Gauss Blur  │   │
-│  └───────────────┘   │
+│  Resize → Grayscale  │
+│  → HSV → CLAHE       │
+│  → Gauss Blur        │
+│  → Bilateral Filter  │
+│  → Canny Edges       │
 └─────────┬───────────┘
           │
           ▼
 ┌─────────────────────┐
-│   SEGMENTATION       │
-│  ┌───────┐ ┌──────┐ │
-│  │ Otsu  │ │Adapt.│ │
-│  └───┬───┘ └──┬───┘ │
-│      │        │      │
-│  ┌───┴────────┴───┐  │
-│  │  HSV Color Seg │  │
-│  └───────┬────────┘  │
-│          │           │
-│  ┌───────▼────────┐  │
-│  │ Combine Masks  │  │
-│  │(weighted vote) │  │
-│  └───────┬────────┘  │
-└──────────┼──────────┘
-           │
+│  SALIENCY MAP        │
+│  Color distance from │
+│  border + center     │
+│  prior → Otsu thresh │
+└─────────┬───────────┘
+          │
+     ┌────┴────┐
+     ▼         ▼
+┌─────────┐ ┌──────────┐
+│ GrabCut │ │ GrabCut  │
+│ (mask   │ │ (rect    │
+│  init)  │ │  init)   │
+└────┬────┘ └────┬─────┘
+     │           │
+     └─────┬─────┘
            ▼
 ┌─────────────────────┐
-│   MORPHOLOGY         │
+│  COMBINE MASKS       │
+│  Weighted voting     │
+│  (0.45 / 0.35 / 0.2)│
+└─────────┬───────────┘
+          │
+          ▼
+┌─────────────────────┐
+│  PROFESSIONAL REFINE │
 │  Opening → Closing   │
-│  (noise)   (holes)   │
+│  → Largest contour   │
+│  → Fill holes        │
+│  → Edge feathering   │
 └─────────┬───────────┘
-           │
-           ▼
+          │
+          ▼
 ┌─────────────────────┐
-│   WATERSHED          │
-│  Sure FG + Sure BG   │
-│  → Distance Transform│
-│  → Marker-based      │
-│    region growing     │
-└─────────┬───────────┘
-           │
-           ▼
-┌─────────────────────┐
-│   GRABCUT (optional) │
-│  Iterative graph-cut │
+│  SECOND GRABCUT PASS │
+│  Mask-initialized    │
 │  refinement          │
 └─────────┬───────────┘
-           │
-           ▼
+          │
+          ▼
 ┌─────────────────────┐
 │   OUTPUT             │
 │  • Transparent PNG   │
 │  • Solid color BG    │
 │  • Custom image BG   │
 └─────────────────────┘
+```
+
+### Hybrid Mode (Threshold + Watershed)
+
+```
+Upload → Preprocessing → Thresholding (Otsu/Adaptive/HSV)
+  → Combine Masks → Morphology → Watershed → GrabCut (optional) → Output
 ```
 
 ---
@@ -145,6 +154,8 @@ dip-background-removal/
 |-----------|---------------|-----------------|
 | CLAHE | `preprocessing.py → apply_clahe()` | Histogram equalization, contrast enhancement |
 | Gaussian Blur | `preprocessing.py → apply_gaussian_blur()` | Spatial filtering, noise reduction |
+| Bilateral Filter | `preprocessing.py → apply_bilateral_filter()` | Edge-preserving smoothing |
+| Canny Edge Detection | `preprocessing.py → detect_edges()` | Edge detection, gradient-based methods |
 
 ### 2. Thresholding
 
@@ -159,6 +170,7 @@ dip-background-removal/
 |-----------|---------------|-----------------|
 | HSV Conversion | `preprocessing.py → to_hsv()` | Color space transformations |
 | HSV Segmentation | `segmentation.py → hsv_color_segmentation()` | Color-based region segmentation |
+| Lab Color Distance | `segmentation.py → compute_saliency_map()` | Perceptual color distance, saliency detection |
 
 ### 4. Morphological Operations
 
@@ -169,14 +181,18 @@ dip-background-removal/
 | Dilation | `morphology.py → dilate()` | Region expansion |
 | Erosion | `morphology.py → erode()` | Region shrinking |
 | Structuring Elements | `morphology.py → get_kernel()` | Ellipse, rectangle, cross kernels |
+| Contour Analysis | `morphology.py → keep_largest_contour()` | Connected component analysis |
+| Flood Fill | `morphology.py → fill_holes()` | Region filling, connectivity |
 
 ### 5. Segmentation
 
 | Technique | Implementation | Syllabus Concept |
 |-----------|---------------|-----------------|
+| Saliency Detection | `segmentation.py → compute_saliency_map()` | Border-prior, center-prior, color contrast |
 | Weighted Mask Voting | `segmentation.py → combine_masks()` | Multi-method fusion |
 | Watershed | `segmentation.py → watershed_segmentation()` | Marker-based region growing, distance transform |
-| GrabCut | `segmentation.py → grabcut_refinement()` | Iterative graph-cut optimization |
+| GrabCut (rect init) | `segmentation.py → grabcut_with_rect()` | Iterative graph-cut optimization |
+| GrabCut (mask init) | `segmentation.py → grabcut_with_mask()` | GMM-based foreground/background modeling |
 
 ### 6. Image Representation
 
@@ -192,18 +208,18 @@ dip-background-removal/
 
 | Control | Range | Default | Purpose |
 |---------|-------|---------|---------|
+| Pipeline Mode | 2 options | GrabCut-First | Select segmentation strategy |
 | Enable CLAHE | on/off | on | Toggle contrast enhancement |
 | CLAHE Clip Limit | 1.0–10.0 | 2.0 | Control contrast amplification |
 | Gaussian Kernel | 1–15 | 5 | Blur strength (noise reduction) |
-| Max Dimension | 256–2048 | 1024 | Processing resolution limit |
-| Threshold Method | 4 options | Combined | Select segmentation approach |
-| Adaptive Block Size | 3–31 | 11 | Local neighborhood for adaptive threshold |
-| HSV Saturation Min | 0–255 | 40 | Color-based foreground detection |
-| HSV Value Min | 0–255 | 40 | Brightness-based foreground detection |
-| Morph Kernel Size | 1–15 | 5 | Structuring element size |
-| Opening Iterations | 0–5 | 2 | Noise removal strength |
+| Max Dimension | 256–2048 | 800 | Processing resolution limit |
+| GrabCut Iterations | 3–15 | 8 | Accuracy vs speed tradeoff |
+| Foreground Margin | 0.01–0.20 | 0.05 | Border exclusion for GrabCut rect |
+| Morph Kernel Size | 3–15 | 5 | Structuring element size |
+| Opening Iterations | 0–5 | 1 | Noise removal strength |
 | Closing Iterations | 0–5 | 2 | Hole filling strength |
-| Enable GrabCut | on/off | off | Toggle iterative refinement |
+| Second GrabCut Pass | on/off | on | Extra refinement pass |
+| Edge Feather Radius | 0–15 | 3 | Smooth mask edges |
 | Output Mode | 3 options | Transparent | Background replacement type |
 | Show Intermediates | on/off | off | Debug visualization |
 | Show Comparison | on/off | off | Method comparison view |
@@ -212,32 +228,33 @@ dip-background-removal/
 
 ## Known Limitations
 
-1. **Similar foreground/background colors**: When the foreground and background have very similar colors and textures, all classical methods struggle. The HSV segmentation may fail to distinguish regions with low saturation differences.
+1. **Complex outdoor backgrounds**: Trees, foliage, and highly textured backgrounds are challenging for all classical methods. The saliency map may struggle when the background is more colorful than the subject.
 
-2. **Complex/cluttered backgrounds**: Highly textured backgrounds (foliage, fabric patterns) may not be cleanly separated. Watershed can over-segment in these cases.
+2. **Similar foreground/background colors**: When foreground and background have similar colors and textures, GrabCut's GMM models overlap and produce poor separation.
 
 3. **Fine details**: Hair, fur, and thin structures are difficult to preserve with morphological operations, which tend to erode fine edges.
 
 4. **Transparency and semi-transparency**: Glass, smoke, and translucent objects are not handled (binary mask limitation).
 
-5. **Single foreground assumption**: The pipeline assumes one dominant foreground object. Multiple disjoint objects may produce inconsistent results.
+5. **Single foreground assumption**: The pipeline keeps only the largest connected component. Multiple disjoint foreground objects will be partially lost.
 
-6. **Lighting dependency**: Strong shadows can be classified as background. CLAHE helps but cannot fully compensate for extreme lighting variations.
+6. **Lighting dependency**: Strong shadows can be classified as foreground. CLAHE helps but cannot fully compensate for extreme lighting variations.
 
-7. **Processing time**: GrabCut adds significant processing time (5–15 seconds for large images). Watershed alone is much faster.
+7. **Processing time**: Multi-pass GrabCut adds processing time (5–20 seconds for large images). Reduce GrabCut iterations or image dimension for faster results.
 
-8. **No learning**: Unlike deep learning approaches, this system cannot learn from examples. Each image is processed independently using fixed algorithmic rules and user-tuned parameters.
+8. **No learning**: Unlike deep learning approaches (U2Net, SAM, etc.), this system cannot learn from examples. Each image is processed independently using fixed algorithmic rules.
 
 ---
 
-## Sample Test Images
+## Tips for Best Results
 
-For best results, try images with:
-- Clear contrast between subject and background (portraits, product photos)
-- Relatively uniform backgrounds (studio shots, sky backgrounds)
-- Good lighting with minimal shadows
-
-The application includes parameter tuning to handle various conditions — use the sidebar sliders to adjust for your specific image.
+- **Portraits & product photos** with relatively uniform backgrounds work best
+- **GrabCut-First mode** (default) is recommended for real-world photos
+- **Increase GrabCut iterations** (8–12) for complex images
+- **Enable Second GrabCut Pass** (on by default) for better accuracy
+- **Decrease Foreground Margin** if the subject extends to the image edges
+- **Use debug mode** (Show Intermediate Steps) to understand what each stage is doing
+- If results are poor, try the **Hybrid mode** with different thresholding methods
 
 ---
 
